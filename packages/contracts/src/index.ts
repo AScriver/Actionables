@@ -217,6 +217,7 @@ export const activityTypeSchema = z.enum([
   "agent-released",
   "agent-claim-expired",
   "agent-updated",
+  "agent-bulk-prepared",
 ]);
 
 export const activityEventSchema = z.object({

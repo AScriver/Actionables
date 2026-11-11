@@ -26,6 +26,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { createPrismaClient, type AppPrismaClient } from "../src/database.js";
 import { getAgentCoordinationSettings } from "../src/helper-agent-settings.js";
+import { getActionable } from "../src/repository.js";
 import type {
   SearchCompletedTasksOutput,
   TaskHistoryPage,
@@ -2562,6 +2563,286 @@ describe("Actionables MCP", () => {
         }),
       ).toEqual(successfulBeforeReplay);
     } finally {
+      await transport.close();
+    }
+  });
+
+  it("keeps bulk-prepared descendants readable, claimable, and subject to completion gates", async () => {
+    const parent = await createTask({
+      research: ["Inspected parent acceptance requirements."],
+    });
+    const { client, transport } = await connectClient();
+    const other = await connectClient(
+      bearerToken,
+      "other-bulk-preparation-thread",
+    );
+    const call = async <T>(name: string, args: Record<string, unknown>) =>
+      output<T>(
+        await client.callTool({ name: `actionables.${name}`, arguments: args }),
+      );
+    const reject = async (
+      name: string,
+      args: Record<string, unknown>,
+      code: string,
+    ) => {
+      const before = await historyReadState();
+      expect(
+        errorOutput(
+          await client.callTool({
+            name: `actionables.${name}`,
+            arguments: args,
+          }),
+        ).code,
+      ).toBe(code);
+      expect(await historyReadState()).toEqual(before);
+    };
+    try {
+      const created = await call<{
+        items: Array<{ id: number; version: number }>;
+      }>("bulk_create_tasks", {
+        mode: "apply",
+        items: [
+          {
+            idempotencyKey: randomUUID(),
+            workItemId: parent.sourceOrdinal,
+            parentId: parent.sourceOrdinal,
+            title: "Prepared descendant round trip",
+            description:
+              "Keep prepared work usable through normal lifecycle operations.",
+            ...validTaskClassification,
+            plannedValidation: ["Run the prepared descendant regression."],
+          },
+        ],
+      });
+      const child = {
+        id: created.items[0]!.id,
+        version: created.items[0]!.version,
+      };
+      const prepared = await call<{
+        items: Array<{ id: number; version: number }>;
+      }>("bulk_prepare_tasks", {
+        mode: "apply",
+        items: [
+          {
+            ...child,
+            workItemId: parent.sourceOrdinal,
+            idempotencyKey: randomUUID(),
+            finding: "Bulk preparation must persist a supported activity type.",
+            appendResearch: [
+              "Traced bulk preparation through repository serialization.",
+            ],
+            addUserSources: [
+              { type: "File", locator: "apps/api/src/agent-tasks.ts" },
+            ],
+          },
+        ],
+      });
+      const preparedChild = {
+        id: prepared.items[0]!.id,
+        version: prepared.items[0]!.version,
+      };
+      const stored = await prisma.actionable.findUniqueOrThrow({
+        where: { sourceOrdinal: child.id },
+        include: { activityEvents: true, userSources: true },
+      });
+      expect(stored.activityEvents).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "agent-bulk-prepared" }),
+        ]),
+      );
+      const available = await call<{
+        items: Array<{ id: number; version: number; status: string }>;
+      }>("list_tasks", {
+        view: "available",
+        workItemId: parent.sourceOrdinal,
+      });
+      expect(available.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ ...preparedChild, status: "Ready" }),
+        ]),
+      );
+      const claimArgs = { ...preparedChild, workItemId: parent.sourceOrdinal };
+      await reject(
+        "claim_task",
+        { ...claimArgs, version: child.version },
+        "VERSION_CONFLICT",
+      );
+      await prisma.$executeRawUnsafe(
+        "CREATE TRIGGER reject_prepared_claim BEFORE INSERT ON ActivityEvent WHEN NEW.type = 'agent-claimed' BEGIN SELECT RAISE(ABORT, 'simulated claim activity failure'); END",
+      );
+      try {
+        await reject("claim_task", claimArgs, "INTERNAL_ERROR");
+      } finally {
+        await prisma.$executeRawUnsafe("DROP TRIGGER reject_prepared_claim");
+      }
+      const claimed = await call<{
+        task: { version: number };
+        claim: { claimToken: string };
+      }>("claim_task", claimArgs);
+      const credentials = {
+        id: child.id,
+        version: claimed.task.version,
+        claimToken: claimed.claim.claimToken,
+      };
+      expect(
+        errorOutput(
+          await other.client.callTool({
+            name: "actionables.claim_task",
+            arguments: { ...claimArgs, version: credentials.version },
+          }),
+        ).code,
+      ).toBe("ALREADY_CLAIMED");
+      expect(
+        errorOutput(
+          await other.client.callTool({
+            name: "actionables.recover_task_claim",
+            arguments: { id: child.id, version: credentials.version },
+          }),
+        ).code,
+      ).toBe("CLAIM_OWNER_MISMATCH");
+      expect(
+        await call<{ status: string }>("get_task", {
+          id: child.id,
+          claimToken: credentials.claimToken,
+        }),
+      ).toMatchObject({ status: "Ready" });
+      const context = await call<TaskContextPage>(
+        "get_task_context",
+        credentials,
+      );
+      expect(context.fieldCounts).toMatchObject({
+        research: 1,
+        plannedValidation: 1,
+        userSources: 1,
+      });
+      const detail = await getActionable(prisma, child.id);
+      expect(detail).toMatchObject({
+        research: stored.researchJson,
+        relationships: { parent: { parent: { id: parent.sourceOrdinal } } },
+      });
+      expect(detail!.activity.map((event) => event.id)).toEqual(
+        expect.arrayContaining(stored.activityEvents.map((event) => event.id)),
+      );
+      const timeline = await app.inject({
+        method: "GET",
+        url: `/api/actionables/${parent.sourceOrdinal}?includeSubtaskActivity=true`,
+      });
+      expect(timeline.statusCode, timeline.body).toBe(200);
+      expect(timeline.json().item.activity).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "agent-bulk-prepared",
+            actionable: { id: child.id, title: stored.title },
+          }),
+        ]),
+      );
+      const parentClaim = await call<{
+        task: { version: number };
+        claim: { claimToken: string };
+      }>("claim_task", {
+        id: parent.sourceOrdinal,
+        workItemId: parent.sourceOrdinal,
+        version: available.items.find(
+          (item) => item.id === parent.sourceOrdinal,
+        )!.version,
+      });
+      const parentCredentials = {
+        id: parent.sourceOrdinal,
+        version: parentClaim.task.version,
+        claimToken: parentClaim.claim.claimToken,
+      };
+      const startedParent = await call<{ version: number }>("transition_task", {
+        ...parentCredentials,
+        status: "In progress",
+      });
+      parentCredentials.version = startedParent.version;
+      const blockedView = await call<CompletionView>(
+        "get_completion_view",
+        parentCredentials,
+      );
+      expect(blockedView.progress).toMatchObject({
+        total: 1,
+        open: 1,
+        completed: 0,
+      });
+      const parentCompletion = {
+        ...parentCredentials,
+        idempotencyKey: randomUUID(),
+        resolution: "Accepted the completed prepared descendant.",
+        validation: {
+          type: "Automated test",
+          outcome: "Passed",
+          evidence: "Synthetic parent acceptance verified.",
+        },
+      };
+      await reject("complete_task", parentCompletion, "INCOMPLETE_SUBTASKS");
+      const startedChild = await call<{ version: number }>("transition_task", {
+        ...credentials,
+        status: "In progress",
+      });
+      credentials.version = startedChild.version;
+      const childCompletion = {
+        ...credentials,
+        idempotencyKey: randomUUID(),
+        resolution: "Verified the prepared descendant lifecycle.",
+      };
+      await reject("complete_task", childCompletion, "VALIDATION_REQUIRED");
+      const completed = await call<AgentTaskCompletionReceipt>(
+        "complete_task",
+        {
+          ...childCompletion,
+          validation: {
+            type: "Automated test",
+            outcome: "Passed",
+            evidence: "Synthetic prepared descendant regression passed.",
+          },
+        },
+      );
+      expect(completed).toMatchObject({ status: "Done", claimReleased: true });
+      const completedView = await call<CompletionView>(
+        "get_completion_view",
+        parentCredentials,
+      );
+      expect(completedView.progress).toMatchObject({
+        total: 1,
+        open: 0,
+        completed: 1,
+      });
+      expect(completedView.parentAcceptancePending).toBe(true);
+      expect(completedView.outstandingRequirements).toContain(
+        "Record current Passed validation after the latest move into In progress.",
+      );
+      expect(
+        await call<AgentTaskCompletionReceipt>(
+          "complete_task",
+          parentCompletion,
+        ),
+      ).toMatchObject({ status: "Done", claimReleased: true });
+      const preserved = await prisma.actionable.findUniqueOrThrow({
+        where: { id: stored.id },
+        include: {
+          activityEvents: true,
+          userSources: true,
+          validationRecords: true,
+          agentTaskClaim: true,
+        },
+      });
+      expect(preserved).toMatchObject({
+        researchJson: stored.researchJson,
+        validationJson: stored.validationJson,
+        userSources: stored.userSources,
+        resolution: childCompletion.resolution,
+        agentTaskClaim: null,
+      });
+      expect(preserved.activityEvents).toEqual(
+        expect.arrayContaining(stored.activityEvents),
+      );
+      expect(preserved.validationRecords).toHaveLength(1);
+      expect(
+        (await getActionable(prisma, child.id))!.relationships.parent!.parent,
+      ).toMatchObject({ id: parent.sourceOrdinal });
+    } finally {
+      await other.transport.close();
       await transport.close();
     }
   });

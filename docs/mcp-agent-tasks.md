@@ -332,6 +332,12 @@ hierarchy, version, or lifecycle checks, or prepare a task outside its
 named work item. It cannot leave or expose a claim, or claim unlisted work. A
 139-item intake therefore uses six chunks per phase.
 
+Successful bulk preparation retains an `agent-bulk-prepared` activity containing
+the idempotency receipt. This is a canonical activity type for task details,
+descendant activity, and portable data. Existing receipts remain valid without
+rewriting records. Prepared tasks use the ordinary claim, read, and completion
+workflow, including ownership, version, validation, and descendant gates.
+
 `actionables.dismiss_task` resolves the current version internally and reuses
 the same lifecycle, reason, optimistic-concurrency, status-history, and activity
 rules as other transitions. It fails closed when Codex thread metadata is

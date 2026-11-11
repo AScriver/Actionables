@@ -33,7 +33,8 @@ describe("groupActivityByAgentSession", () => {
         agentId: "codex:session",
         operation: "handoff",
       }),
-      event("5", "archived"),
+      event("5", "agent-bulk-prepared", { creatorThreadId: "session" }),
+      event("6", "archived"),
     ]);
 
     expect(groups).toMatchObject([
@@ -46,10 +47,11 @@ describe("groupActivityByAgentSession", () => {
         endedAt: "2026-07-27T12:04.000Z",
         events: [{ id: "1" }, { id: "2" }, { id: "3" }, { id: "4" }],
       },
-      { kind: "other", events: [{ id: "5" }] },
+      { kind: "other", events: [{ id: "5" }, { id: "6" }] },
     ]);
     expect(activityEventCategory(groups[1]!.events[2]!)).toBe("Failure");
     expect(activityEventCategory(groups[1]!.events[3]!)).toBe("Handoff");
+    expect(activityEventCategory(groups[2]!.events[0]!)).toBe("Activity");
   });
 
   it("marks expired and still-open sessions distinctly", () => {
