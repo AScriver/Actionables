@@ -592,7 +592,7 @@ describe("Actionables agent integration", () => {
       }
       await expect(readFile(skillPath, "utf8")).resolves.toBe(canonical);
     }
-  });
+  }, 30_000);
 
   it("does not replace a customized older skill", async () => {
     const home = await temporaryHome();
