@@ -37,6 +37,7 @@ describe.skipIf(
   const newDirectory = join(appRoot, "releases", "new");
   const database = "C:\\Code\\Actionables\\data\\actionables.db";
   const commit = "a".repeat(40);
+  const systemPowerShell = "C:\\Program Files\\PowerShell\\7\\pwsh.exe";
   let files, definition, original, events, fail, dirty, wrongBuild, now;
 
   beforeEach(() => {
@@ -98,6 +99,10 @@ describe.skipIf(
           join(appRoot, "localapp.json"),
           JSON.stringify({
             ...original,
+            executable:
+              fail === "wrong-launcher"
+                ? "C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime\\pwsh.exe"
+                : systemPowerShell,
             workingDirectory: newDirectory,
             arguments: ["new"],
             autoStart: true,
@@ -202,12 +207,14 @@ describe.skipIf(
     ]);
     expect(definition).toEqual({
       ...original,
+      executable: systemPowerShell,
       workingDirectory: newDirectory,
       arguments: ["new"],
     });
     const build = execFileSync.mock.calls.find(([, args]) =>
       args.includes("-File"),
     );
+    expect(build[0]).toBe(systemPowerShell);
     expect(build[2].env.DATABASE_URL).toContain("build-only.db");
     const evidence = [...files.entries()].find(([path]) =>
       path.endsWith("release-verification.json"),
@@ -250,6 +257,13 @@ describe.skipIf(
     wrongBuild = true;
     await expect(redeploy()).rejects.toThrow("packaged source commit");
     expect(events).toEqual(["build"]);
+  });
+
+  it("refuses a packaged Codex launcher before stopping the app", async () => {
+    fail = "wrong-launcher";
+    await expect(redeploy()).rejects.toThrow("system PowerShell 7");
+    expect(events).toEqual(["build"]);
+    expect(unlinkSync).toHaveBeenCalledWith(join(appRoot, "redeploy.lock"));
   });
 
   it.each(["final-backup", "migrate", "identity"])(
