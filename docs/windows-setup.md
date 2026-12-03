@@ -213,10 +213,14 @@ corepack pnpm run redeploy          # Build, back up, migrate, switch and restar
 Commit or stash changes first. The script packages the current local `HEAD`; it
 does not pull, commit or push. It reuses
 `C:\Code\LocalApps\scripts\package-app.ps1` and `backup-sqlite.py`, so Local Apps
-must already be running, with PowerShell 7, Python, Git, Node and Corepack on
-PATH. Its existing packager fixes this checkout, database and ports 4173/4174;
-other checkouts or installations are refused. `--check` does not build or test
-toolchain availability.
+must already be running, with PowerShell 7 at
+`%ProgramFiles%\PowerShell\7\pwsh.exe` and Python, Git, Node and Corepack on
+PATH. The managed release uses that system PowerShell and its pinned Node copy
+under Local Apps. Redeploy invokes the same system PowerShell instead of a
+Codex-bundled copy and rejects a packaged launcher that points elsewhere
+before stopping the running app. The packager pins this checkout, database,
+and ports 4173/4174; other checkouts or installations are refused. `--check`
+does not build or test toolchain availability.
 
 The build finishes before the app stops. Consistent SQLite backups and the
 previous launch settings are retained under `%USERPROFILE%\Apps\LocalApps\backups`.

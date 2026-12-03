@@ -16,6 +16,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 const localAppsSource = "C:\\Code\\LocalApps\\scripts";
+const systemPowerShell = join(
+  process.env.ProgramFiles ?? "C:\\Program Files",
+  "PowerShell",
+  "7",
+  "pwsh.exe",
+);
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const saveJson = (path, value) =>
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
@@ -43,7 +49,7 @@ function run(command, args, cwd, environment = process.env) {
 
 function powershell(script, cwd, environment) {
   run(
-    "pwsh.exe",
+    systemPowerShell,
     ["-NoLogo", "-NoProfile", "-NonInteractive", ...script],
     cwd,
     environment,
@@ -212,6 +218,13 @@ export async function redeploy({ checkOnly = false } = {}) {
     });
     const prepared = readJson(manifestPath);
     requireInstallation(prepared, releases);
+    if (
+      typeof prepared.executable !== "string" ||
+      resolve(prepared.executable).toLowerCase() !==
+        resolve(systemPowerShell).toLowerCase()
+    ) {
+      throw new Error("The packaged launcher must use system PowerShell 7.");
+    }
     const release = readJson(join(prepared.workingDirectory, "release.json"));
     if (
       release.commit !== commit ||
