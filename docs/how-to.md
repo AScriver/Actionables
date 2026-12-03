@@ -43,9 +43,10 @@ Repositories start collapsed on each page load and can be expanded or collapsed
 independently. Project scopes remain available through the top-bar selector and
 repository setup. Choosing
 **Actionables** clears the project, repository, and worktree filters while
-preserving other filters; the existing **Done** shortcut still returns to active
-work when you choose **Actionables**. **Settings** is at the bottom of the
-sidebar and remains available in its collapsed navigation rail.
+preserving other filters, except that it clears the archived-only filter when
+returning from **Archive**. The existing **Done** shortcut still returns to
+active work when you choose **Actionables**. **Settings** is at the bottom of
+the sidebar and remains available in its collapsed navigation rail.
 
 **Dashboard** groups work into lifecycle queues, manual and dependency blockers,
 items awaiting validation, and recently changed work. **Stale-work alerts** show
@@ -186,6 +187,14 @@ filters clear; the project and other filters remain. Open **Archive** to find th
 choose **Restore project** from its three-dot menu to bring it back. Archiving
 preserves Actionables, relationships, workflow status, history, and all local
 repository files.
+
+To hide one worktree, expand its repository and choose **Archive worktree** on
+that row. Review the impact and confirm. The worktree leaves the sidebar in
+every view, including **Archive**. If it was selected, its worktree filter
+clears while its project, repository, and other filters remain. Its Actionables
+remain available in **Archive**. To bring it back, open **Settings → Archived
+worktrees** and choose **Restore**. A worktree beneath an archived project or
+repository can be restored after that parent is restored.
 
 Manage existing repository assignments under **Settings → Repository projects**.
 Choose another active project or **No project**, then **Save assignment**.

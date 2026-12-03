@@ -1902,6 +1902,39 @@ button {
   min-width: 0;
 }
 
+.archived-worktree-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.archived-worktree-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.archived-worktree-list strong,
+.archived-worktree-list span,
+.archived-worktree-list small {
+  display: block;
+}
+
+.archived-worktree-list strong {
+  color: var(--text-strong);
+  font-size: 12px;
+}
+
+.archived-worktree-list span,
+.archived-worktree-list small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
 .settings-integration {
   margin-bottom: 12px;
   padding: 16px;

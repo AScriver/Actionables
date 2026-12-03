@@ -4861,7 +4861,95 @@ function RepositoryAssignmentsSection() {
   );
 }
 
-function SettingsPanel() {
+function ArchivedWorktreesSection({
+  onRestore,
+}: {
+  onRestore: (id: string, name: string, version: number) => void;
+}) {
+  const scopesQuery = useQuery({
+    queryKey: ["scopes"],
+    queryFn: fetchScopeOptions,
+  });
+  const archivedWorktrees =
+    scopesQuery.data?.projects.flatMap((project) =>
+      project.repositories.flatMap((repository) =>
+        repository.worktrees
+          .filter((worktree) => worktree.archivedAt)
+          .map((worktree) => ({ project, repository, worktree })),
+      ),
+    ) ?? [];
+
+  return (
+    <section
+      className="settings-integration"
+      aria-labelledby="archived-worktrees-title"
+    >
+      <div className="settings-section-heading">
+        <div>
+          <h2 id="archived-worktrees-title">Archived worktrees</h2>
+          <p>Restore a worktree to show it in the sidebar again.</p>
+        </div>
+      </div>
+      {scopesQuery.isPending && (
+        <p role="status">Loading archived worktrees…</p>
+      )}
+      {scopesQuery.isError && (
+        <div role="alert">
+          Could not load archived worktrees. {errorMessage(scopesQuery.error)}{" "}
+          <button
+            type="button"
+            className="toolbar-button"
+            onClick={() => void scopesQuery.refetch()}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {scopesQuery.isSuccess && archivedWorktrees.length === 0 && (
+        <p>No archived worktrees.</p>
+      )}
+      {archivedWorktrees.length > 0 && (
+        <ul className="archived-worktree-list">
+          {archivedWorktrees.map(({ project, repository, worktree }) => {
+            let archivedParent: "project" | "repository" | null = null;
+            if (project.archivedAt) archivedParent = "project";
+            else if (repository.archivedAt) archivedParent = "repository";
+            return (
+              <li key={worktree.id}>
+                <div>
+                  <strong>{worktree.name}</strong>
+                  <span>
+                    {project.name} / {repository.name}
+                  </span>
+                  {archivedParent && (
+                    <small>Restore {archivedParent} first</small>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="toolbar-button"
+                  aria-label={`Restore worktree ${worktree.name} in ${repository.name}`}
+                  disabled={Boolean(archivedParent)}
+                  onClick={() =>
+                    onRestore(worktree.id, worktree.name, worktree.version)
+                  }
+                >
+                  Restore
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function SettingsPanel({
+  onRestoreWorktree,
+}: {
+  onRestoreWorktree: (id: string, name: string, version: number) => void;
+}) {
   const queryClient = useQueryClient();
   const settingsQuery = useQuery({
     queryKey: ["helper-agent-settings"],
@@ -5119,6 +5207,7 @@ function SettingsPanel() {
   if (settingsQuery.isPending) {
     return (
       <section className="settings-panel" aria-busy="true">
+        <ArchivedWorktreesSection onRestore={onRestoreWorktree} />
         <div className="settings-state" role="status">
           <RefreshCw className="spin" aria-hidden="true" />
           Loading helper agent settings…
@@ -5130,6 +5219,7 @@ function SettingsPanel() {
   if (settingsQuery.isError || !settingsQuery.data) {
     return (
       <section className="settings-panel">
+        <ArchivedWorktreesSection onRestore={onRestoreWorktree} />
         <div className="settings-state" role="alert">
           <AlertTriangle aria-hidden="true" />
           <strong>Could not load helper agent settings</strong>
@@ -5152,11 +5242,12 @@ function SettingsPanel() {
         <div>
           <h1>Settings</h1>
           <p>
-            Configure optional Codex integration and customize the instructions
-            sent to local helper actions.
+            Manage archived worktrees, repository scopes, and optional Codex
+            integration.
           </p>
         </div>
       </header>
+      <ArchivedWorktreesSection onRestore={onRestoreWorktree} />
       <AgentIntegrationSettingsSection />
       <DefaultCreationScopeSection />
       <RepositoryAssignmentsSection />
@@ -6357,6 +6448,7 @@ export default function App() {
   const [claimReleaseError, setClaimReleaseError] = useState("");
   const [claimReleaseConflict, setClaimReleaseConflict] = useState(false);
   const archiveReturnFocus = useRef<HTMLElement | null>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement | null>(null);
   const claimReleaseReturnFocus = useRef<HTMLElement | null>(null);
   const repositoryReturnFocus = useRef<HTMLElement | null>(null);
   const scopeSelectorsRef = useRef<HTMLDivElement | null>(null);
@@ -6855,7 +6947,7 @@ export default function App() {
       if (archiveReturnFocus.current?.isConnected) {
         archiveReturnFocus.current.focus();
       } else {
-        searchInputRef.current?.focus();
+        (searchInputRef.current ?? settingsButtonRef.current)?.focus();
       }
     });
   };
@@ -6885,6 +6977,13 @@ export default function App() {
           if (query.repository === archiveTarget.id) {
             patchQuery({ repository: "", worktree: "" });
           }
+        }
+        if (
+          archiveTarget.kind === "worktree" &&
+          !archiveTarget.archived &&
+          query.worktree === archiveTarget.id
+        ) {
+          patchQuery({ worktree: "" });
         }
       }
       setNotice(
@@ -7107,6 +7206,9 @@ export default function App() {
                   project: "",
                   repository: "",
                   worktree: "",
+                  ...(view !== "actionables" && query.archived === "archived"
+                    ? { archived: "active" }
+                    : {}),
                   ...(query.status === "Done" ? { status: "active" } : {}),
                 },
                 "actionables",
@@ -7221,45 +7323,47 @@ export default function App() {
                   id={`repository-worktrees-${repository.id}`}
                   hidden={!expandedRepositories.has(repository.id)}
                 >
-                  {repository.worktrees.map((worktree) => (
-                    <div className="scope-action-row" key={worktree.id}>
-                      <WorktreeRow
-                        name={worktree.name}
-                        count={
-                          project.id === activeProject?.id &&
-                          repository.id === activeRepository?.id &&
-                          worktree.id === activeWorktree?.id
-                            ? listQuery.data?.result.openScopeTotal
-                            : undefined
-                        }
-                        selected={query.worktree === worktree.id}
-                        onClick={() =>
-                          patchQuery(
-                            {
-                              project: project.id,
-                              repository: repository.id,
-                              worktree: worktree.id,
-                            },
-                            view === "archive" ? "archive" : "actionables",
-                          )
-                        }
-                      />
-                      <IconButton
-                        label={`${worktree.archivedAt ? "Restore" : "Archive"} worktree ${worktree.name}`}
-                        onClick={() =>
-                          openArchive(
-                            "worktree",
-                            worktree.id,
-                            worktree.name,
-                            worktree.version,
-                            Boolean(worktree.archivedAt),
-                          )
-                        }
-                      >
-                        {worktree.archivedAt ? <ArchiveRestore /> : <Archive />}
-                      </IconButton>
-                    </div>
-                  ))}
+                  {repository.worktrees
+                    .filter((worktree) => !worktree.archivedAt)
+                    .map((worktree) => (
+                      <div className="scope-action-row" key={worktree.id}>
+                        <WorktreeRow
+                          name={worktree.name}
+                          count={
+                            project.id === activeProject?.id &&
+                            repository.id === activeRepository?.id &&
+                            worktree.id === activeWorktree?.id
+                              ? listQuery.data?.result.openScopeTotal
+                              : undefined
+                          }
+                          selected={query.worktree === worktree.id}
+                          onClick={() =>
+                            patchQuery(
+                              {
+                                project: project.id,
+                                repository: repository.id,
+                                worktree: worktree.id,
+                              },
+                              view === "archive" ? "archive" : "actionables",
+                            )
+                          }
+                        />
+                        <IconButton
+                          label={`Archive worktree ${worktree.name}`}
+                          onClick={() =>
+                            openArchive(
+                              "worktree",
+                              worktree.id,
+                              worktree.name,
+                              worktree.version,
+                              false,
+                            )
+                          }
+                        >
+                          <Archive />
+                        </IconButton>
+                      </div>
+                    ))}
                 </div>
               </div>
             )),
@@ -7282,6 +7386,7 @@ export default function App() {
         </div>
         <div className="sidebar-status">
           <button
+            ref={settingsButtonRef}
             type="button"
             className={view === "settings" ? "is-selected" : ""}
             onClick={() => replaceLocation("settings", null, query)}
@@ -7544,7 +7649,7 @@ export default function App() {
           </label>
         ) : (
           <div className="settings-context">
-            <Settings aria-hidden="true" /> Helper agents
+            <Settings aria-hidden="true" /> Settings
           </div>
         )}
         <div className="topbar-actions">
@@ -7834,7 +7939,11 @@ export default function App() {
 
       {view === "settings" && selectedId === null ? (
         <main className="findings-panel" id="main-content" tabIndex={-1}>
-          <SettingsPanel />
+          <SettingsPanel
+            onRestoreWorktree={(id, name, version) =>
+              openArchive("worktree", id, name, version, true)
+            }
+          />
         </main>
       ) : view === "dashboard" && selectedId === null ? (
         <main className="findings-panel" id="main-content" tabIndex={-1}>

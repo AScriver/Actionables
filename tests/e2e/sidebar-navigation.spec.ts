@@ -164,6 +164,129 @@ test("repositories start collapsed and expand independently with selectable work
   ).toBeVisible();
 });
 
+test("archiving a selected worktree hides its sidebar row until restored in Settings", async ({
+  page,
+}) => {
+  const { scope, item } = await createScopedFixture(
+    page.request,
+    `Archived worktree ${Date.now()}`,
+  );
+  const project = scope.scopes.projects.find(
+    (candidate) => candidate.id === scope.projectId,
+  )!;
+  const repository = project.repositories.find(
+    (candidate) => candidate.id === scope.repositoryId,
+  )!;
+  const worktree = repository.worktrees.find(
+    (candidate) => candidate.id === scope.worktreeId,
+  )!;
+  const sidebar = page.getByRole("complementary", {
+    name: "Repositories and worktrees",
+  });
+  const group = sidebar.locator(".repository-group").filter({
+    has: page.getByRole("button", { name: repository.name, exact: true }),
+  });
+  const worktreeRow = group.locator(".worktree-row").filter({
+    hasText: worktree.name,
+  });
+
+  await page.goto(
+    `/?project=${project.id}&repository=${repository.id}&worktree=${worktree.id}&priority=Medium`,
+  );
+  await group.locator(".repository-expander").click();
+  await expect(worktreeRow).toBeVisible();
+  await group
+    .getByRole("button", { name: `Archive worktree ${worktree.name}` })
+    .click();
+  await page
+    .getByRole("dialog", { name: `Archive ${worktree.name}?` })
+    .getByRole("button", { name: `Archive ${worktree.name}`, exact: true })
+    .click();
+
+  await expect(
+    page.getByRole("dialog", { name: `Archive ${worktree.name}?` }),
+  ).toHaveCount(0);
+  await expect(worktreeRow).toHaveCount(0);
+  const location = new URL(page.url());
+  expect(location.searchParams.get("project")).toBe(project.id);
+  expect(location.searchParams.get("repository")).toBe(repository.id);
+  expect(location.searchParams.get("priority")).toBe("Medium");
+  expect(location.searchParams.has("worktree")).toBe(false);
+  await sidebar.getByRole("button", { name: "Archive", exact: true }).click();
+  await expect(worktreeRow).toHaveCount(0);
+  await expect(page.locator(`[data-actionable-id="${item.id}"]`)).toBeVisible();
+  await page.reload();
+  await expect(worktreeRow).toHaveCount(0);
+
+  await sidebar.getByRole("button", { name: "Settings", exact: true }).click();
+  const archived = page.getByRole("region", { name: "Archived worktrees" });
+  const entry = archived.getByRole("listitem").filter({
+    hasText: repository.name,
+  });
+  await expect(entry).toContainText(project.name);
+  await expect(entry).toContainText(worktree.name);
+  await entry
+    .getByRole("button", {
+      name: `Restore worktree ${worktree.name} in ${repository.name}`,
+    })
+    .click();
+  await page
+    .getByRole("dialog", { name: `Restore ${worktree.name}?` })
+    .getByRole("button", { name: `Restore ${worktree.name}`, exact: true })
+    .click();
+  await expect(entry).toHaveCount(0);
+  await sidebar
+    .getByRole("button", { name: "Actionables", exact: true })
+    .click();
+  expect(new URL(page.url()).searchParams.has("archived")).toBe(false);
+  await group.locator(".repository-expander").click();
+  await expect(worktreeRow).toBeVisible();
+  await expect(page.locator(`[data-actionable-id="${item.id}"]`)).toBeVisible();
+});
+
+test("Settings blocks worktree restoration while an archived parent still hides it", async ({
+  page,
+}) => {
+  for (const parentKind of ["repository", "project"] as const) {
+    const { scope } = await createScopedFixture(
+      page.request,
+      `Archived ${parentKind} ${Date.now()}`,
+    );
+    const project = scope.scopes.projects.find(
+      (candidate) => candidate.id === scope.projectId,
+    )!;
+    const repository = project.repositories.find(
+      (candidate) => candidate.id === scope.repositoryId,
+    )!;
+    const worktree = repository.worktrees.find(
+      (candidate) => candidate.id === scope.worktreeId,
+    )!;
+    const archivedWorktree = await page.request.post(
+      `/api/scopes/worktree/${worktree.id}/archive`,
+      { data: { version: worktree.version } },
+    );
+    expect(archivedWorktree.ok()).toBeTruthy();
+    const parent = parentKind === "repository" ? repository : project;
+    const archivedParent = await page.request.post(
+      `/api/scopes/${parentKind}/${parent.id}/archive`,
+      { data: { version: parent.version } },
+    );
+    expect(archivedParent.ok()).toBeTruthy();
+
+    await page.goto("/settings");
+    const archived = page.getByRole("region", { name: "Archived worktrees" });
+    const entry = archived.getByRole("listitem").filter({
+      hasText: repository.name,
+    });
+    await expect(entry).toContainText(`Restore ${parentKind} first`);
+    await expect(
+      entry.getByRole("button", {
+        name: `Restore worktree ${worktree.name} in ${repository.name}`,
+      }),
+    ).toBeDisabled();
+  }
+});
+
 test("archives and restores repositories from the sidebar while preserving their work and local files", async ({
   page,
 }, testInfo) => {
@@ -433,6 +556,7 @@ test("Actionables clears every scope while preserving unrelated filters and allo
   const unrelated = {
     q: prefix,
     status: "Inbox",
+    archived: "all",
     priority: "Low",
     exclude: "priority",
     effort: "S",
